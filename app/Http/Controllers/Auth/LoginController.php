@@ -3,23 +3,20 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
-use App\Services\AuthService;
+use App\Models\User;
+use App\Models\Project;
+use App\Models\Task;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\Hash;
 
 class LoginController extends Controller
 {
-    public function __construct(
-        private AuthService $authService
-    ) {}
-
     /**
      * Show the login page.
      */
     public function showLogin()
     {
-        return view('auth.login');
+        return response()->view('auth.login');
     }
 
     /**
@@ -32,18 +29,38 @@ class LoginController extends Controller
             'password' => ['required'],
         ]);
 
-        try {
-            $result = $this->authService->login($credentials);
-            
-            $request->session()->put('auth_token', $result['token']);
-            $request->session()->put('user', $result['user']);
+        $user = User::where('email', $credentials['email'])->first();
 
-            return redirect()->intended('/dashboard');
-        } catch (ValidationException $e) {
-            return back()->withErrors([
-                'email' => 'The provided credentials are incorrect.',
-            ])->onlyInput('email');
+        if ($user && Hash::check($credentials['password'], $user->password)) {
+            $request->session()->put('auth_token', $user->id);
+            
+            return redirect()->intended(route('dashboard'));
         }
+
+        return back()->withErrors([
+            'email' => 'The provided credentials do not match our records.',
+        ])->onlyInput('email');
+    }
+
+    /**
+     * Show dashboard data.
+     */
+    public function dashboard(Request $request)
+    {
+        $user = $request->session()->get('auth_token');
+        $userModel = User::find($user);
+
+        $stats = [
+            'total_projects' => Project::count(),
+            'active_projects' => Project::where('status', 'active')->count(),
+            'total_tasks' => Task::count(),
+            'pending_tasks' => Task::where('status', 'todo')->count(),
+        ];
+
+        return response()->json([
+            'user' => $userModel,
+            'stats' => $stats,
+        ]);
     }
 
     /**
@@ -51,14 +68,8 @@ class LoginController extends Controller
      */
     public function logout(Request $request)
     {
-        $user = $request->session()->get('user');
+        $request->session()->forget('auth_token');
         
-        if ($user) {
-            $this->authService->logout($user);
-        }
-
-        $request->session()->forget(['auth_token', 'user']);
-
         return redirect()->route('login');
     }
 }
